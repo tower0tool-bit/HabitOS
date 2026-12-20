@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           p = Path("app/src/main/java/com/habitos/app/ui/HabitApp.kt")
           s = p.read_text()
-          target = "@Composable\\nfun HabitApp(vm: HabitViewModel) {"
-          replacement = "@OptIn(ExperimentalMaterial3Api::class)\\n@Composable\\nfun HabitApp(vm: HabitViewModel) {"
+          target = "@Composable\nfun HabitApp(vm: HabitViewModel) {"
+          replacement = "@OptIn(ExperimentalMaterial3Api::class)\n@Composable\nfun HabitApp(vm: HabitViewModel) {"
           if target not in s:
               raise SystemExit("HabitApp annotation target not found")
           p.write_text(s.replace(target, replacement, 1))
