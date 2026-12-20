@@ -34,6 +34,14 @@ jobs:
               p.write_text(s)
               print(name, "->", len(s.splitlines()), "lines")
           PY
+      - name: Inspect Kotlin sources
+        run: |
+          echo '===== HabitApp.kt ====='
+          sed -n '1,220p' app/src/main/java/com/habitos/app/ui/HabitApp.kt
+          echo '===== HabitWidget.kt ====='
+          sed -n '1,220p' app/src/main/java/com/habitos/app/widget/HabitWidget.kt
+          echo '===== Widget references ====='
+          grep -R -n 'HabitWidget\|GlanceAppWidget\|provideGlance' app/src/main || true
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
