@@ -705,6 +705,7 @@ jobs:
               'if (!onboardingDone) Onboarding(\n        finish = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() },\n        skip = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() }\n    )',
               "first-run onboarding callbacks")
           s=s.replace("if (page == 5) finish() else next()","if (page >= 5) finish() else page += 1")
+          s=s.replace("Button(onClick = toggleDone, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp))", "Button(onClick = toggleDone, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34363B), contentColor = Color.White))")
           s=s.replace("Button(onClick = { if (page >= 5) finish() else page += 1 }, shape = RoundedCornerShape(15.dp))",
               "Button(onClick = { if (page >= 5) finish() else page += 1 }, shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34363B), contentColor = Color.White))")
           s=s.replace('item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }',
