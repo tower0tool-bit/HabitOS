@@ -97,14 +97,26 @@ jobs:
         run: |
           cat > app/src/main/java/com/habitos/app/ui/HabitApp.kt <<'KOTLIN'
           package com.habitos.app.ui
+
           import androidx.compose.animation.AnimatedContent
+          import androidx.compose.animation.AnimatedVisibility
           import androidx.compose.animation.animateContentSize
+          import androidx.compose.animation.core.Spring
           import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.spring
+          import androidx.compose.animation.fadeIn
+          import androidx.compose.animation.slideInVertically
+          import androidx.compose.foundation.BorderStroke
           import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
           import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.horizontalScroll
           import androidx.compose.foundation.layout.*
           import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.LazyRow
           import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
           import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material.icons.Icons
           import androidx.compose.material.icons.filled.*
@@ -113,122 +125,518 @@ jobs:
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.vector.ImageVector
           import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.platform.LocalUriHandler
           import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
+          import androidx.compose.ui.window.Dialog
           import com.habitos.app.data.HabitEntity
+          import java.time.LocalDate
+          import java.time.format.DateTimeFormatter
+          import java.util.Locale
 
-          private val tabs = listOf("Сегодня", "Каталог", "Мои")
+          private val navTitles = listOf("Сегодня", "Каталог", "Профиль")
+          private val navIcons = listOf(Icons.Default.Home, Icons.Default.Explore, Icons.Default.Person)
           private val filters = listOf("Все", "Здоровье", "Продуктивность", "Ментальное", "Социальное и быт")
 
           @OptIn(ExperimentalMaterial3Api::class)
-          @Composable fun HabitApp(vm: HabitViewModel) {
+          @Composable
+          fun HabitApp(vm: HabitViewModel) {
               val habits by vm.habits.collectAsState()
               val context = LocalContext.current
-              val prefs = remember { context.getSharedPreferences("habitos_user", 0) }
-              var active by remember { mutableStateOf(prefs.getStringSet("active_habits", emptySet())?.toSet() ?: emptySet()) }
+              val prefs = remember { context.getSharedPreferences("habitos_user_v2", 0) }
+              val today = LocalDate.now().toString()
+              var active by remember { mutableStateOf(prefs.getStringSet("active", emptySet())?.toSet() ?: emptySet()) }
+              var checkins by remember { mutableStateOf(prefs.getStringSet("checkins", emptySet())?.toSet() ?: emptySet()) }
               var page by remember { mutableIntStateOf(0) }
               var filter by remember { mutableStateOf("Все") }
               var search by remember { mutableStateOf("") }
               var selected by remember { mutableStateOf<HabitEntity?>(null) }
-              val done = remember { mutableStateListOf<String>() }
+              var onboardingPage by remember { mutableIntStateOf(0) }
+              var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_v2", false)) }
+              val doneToday = checkins.filter { it.startsWith(today + "|") }.map { it.substringAfter("|") }.toSet()
               val mine = habits.filter { active.contains(it.id) }
-              val progress = if (mine.isEmpty()) 0f else done.count { id -> mine.any { it.id == id } }.toFloat() / mine.size
-              fun toggle(id: String) {
+              val completed = doneToday.count { id -> mine.any { it.id == id } }
+              val progress = if (mine.isEmpty()) 0f else completed.toFloat() / mine.size.toFloat()
+              val totalCheckins = checkins.size
+              val xp = totalCheckins * 10
+
+              fun saveActive(next: Set<String>) {
+                  active = next.toSet()
+                  prefs.edit().putStringSet("active", next.toSet()).apply()
+              }
+              fun toggleActive(id: String) {
                   val next = active.toMutableSet()
                   if (!next.add(id)) next.remove(id)
-                  active = next
-                  prefs.edit().putStringSet("active_habits", next).apply()
+                  saveActive(next)
               }
-              Scaffold(containerColor = MaterialTheme.colorScheme.background,
-                  topBar = { TopAppBar(title = { Column { Text("HabitOS", fontWeight = FontWeight.Bold); Text(tabs[page], style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, actions = { Text("✦ " + (done.size * 10) + " XP", Modifier.padding(end = 18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }) },
-                  bottomBar = { NavigationBar { tabs.forEachIndexed { i, label -> NavigationBarItem(selected = page == i, onClick = { page = i }, icon = { Icon(when(i) { 0 -> Icons.Default.Today; 1 -> Icons.Default.Explore; else -> Icons.Default.Favorite }, null) }, label = { Text(label) }) } } }
-              ) { inset ->
-                  AnimatedContent(targetState = page, label = "navigation", modifier = Modifier.padding(inset)) { p ->
-                      when(p) {
-                          0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                              item { Text("Твой день — твои правила", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Маленькие действия складываются в большие перемены", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                              item { ProgressCard(progress, done.size, mine.size) }
-                              item { Header("На сегодня", mine.size.toString() + " активных") }
-                              if(mine.isEmpty()) item { EmptyState("Пока нет активных привычек", "Открой каталог и выбери, с чем хочешь работать.") }
-                              items(mine, key = { it.id }) { h -> HabitCard(h, done.contains(h.id), { selected = h }) { if(done.contains(h.id)) done.remove(h.id) else { done.add(h.id); vm.complete(h) } } }
+              fun toggleDone(h: HabitEntity) {
+                  val key = today + "|" + h.id
+                  val next = checkins.toMutableSet()
+                  if (next.contains(key)) next.remove(key) else {
+                      next.add(key)
+                      vm.complete(h)
+                  }
+                  checkins = next
+                  prefs.edit().putStringSet("checkins", next.toSet()).apply()
+              }
+
+              MaterialTheme {
+                  Scaffold(
+                      containerColor = MaterialTheme.colorScheme.background,
+                      topBar = {
+                          TopAppBar(
+                              title = {
+                                  Column {
+                                      Text("HabitOS", fontWeight = FontWeight.Bold)
+                                      Text(navTitles[page], style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                  }
+                              },
+                              actions = {
+                                  Text(xp.toString() + " XP", modifier = Modifier.padding(end = 18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                              },
+                              colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background.copy(alpha = .82f))
+                          )
+                      },
+                      bottomBar = {
+                          NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .94f)) {
+                              navTitles.forEachIndexed { i, title ->
+                                  NavigationBarItem(
+                                      selected = page == i,
+                                      onClick = { page = i },
+                                      icon = { Icon(navIcons[i], contentDescription = title) },
+                                      label = { Text(title) }
+                                  )
+                              }
                           }
-                          1 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                              item { Text("Найди то, что хочешь изменить", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
-                              item { OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), placeholder = { Text("Поиск привычек") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp)) }
-                              item { Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { filters.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) }) } } }
-                              item { Text("Нажми на карточку для описания и последствий. Сердце добавляет привычку в твой список.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                              items(habits.filter { (filter == "Все" || it.category == filter) && it.name.contains(search, true) }, key = { it.id }) { h -> HabitCard(h, active.contains(h.id), { selected = h }) { toggle(h.id) } }
+                      }
+                  ) { padding ->
+                      AnimatedContent(targetState = page, label = "main_navigation", modifier = Modifier.padding(padding)) { current ->
+                          when (current) {
+                              0 -> TodayPage(mine, doneToday, progress, ::toggleDone, { selected = it })
+                              1 -> CatalogPage(habits, active, filter, { filter = it }, search, { search = it }, { selected = it }, ::toggleActive)
+                              else -> ProfilePage(habits, mine, checkins, xp, { page = 1 }, { page = 0 })
                           }
-                          else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                              item { Text("Моя работа над собой", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Привычки, с которыми ты сейчас работаешь.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                              item { ProgressCard(progress, done.size, mine.size) }
-                              if(mine.isEmpty()) item { EmptyState("Список пока пуст", "Выбери привычки в каталоге — они появятся здесь.") }
-                              items(mine, key = { it.id }) { h -> HabitCard(h, done.contains(h.id), { selected = h }) { if(done.contains(h.id)) done.remove(h.id) else { done.add(h.id); vm.complete(h) } } }
+                      }
+                  }
+                  selected?.let { h -> HabitDetails(h, active.contains(h.id), doneToday.contains(h.id), { selected = null }, { toggleActive(h.id) }, { toggleDone(h) }) }
+                  if (!onboardingDone) Onboarding(onboardingPage, { onboardingPage = (onboardingPage + 1).coerceAtMost(5) }, {
+                      onboardingDone = true
+                      prefs.edit().putBoolean("onboarding_v2", true).apply()
+                  }, { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() })
+              }
+          }
+
+          @Composable
+          private fun GlassCard(
+              modifier: Modifier = Modifier,
+              radius: Int = 26,
+              content: @Composable ColumnScope.() -> Unit
+          ) {
+              val shape = RoundedCornerShape(radius.dp)
+              Card(
+                  modifier = modifier.border(BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .62f), MaterialTheme.colorScheme.primary.copy(alpha = .12f), Color.White.copy(alpha = .18f)))), shape),
+                  shape = shape,
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .72f)),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+              ) { Column(Modifier.background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surface.copy(alpha = .92f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .34f)))), content = content) }
+          }
+
+          @Composable
+          private fun TodayPage(mine: List<HabitEntity>, done: Set<String>, progress: Float, onDone: (HabitEntity) -> Unit, onOpen: (HabitEntity) -> Unit) {
+              val animated by animateFloatAsState(progress, animationSpec = spring(stiffness = Spring.StiffnessLow), label = "daily_progress")
+              LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                  item {
+                      Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                          Text(greeting(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                          Text("Не нужно менять всё сразу. Достаточно одного небольшого шага.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      }
+                  }
+                  item {
+                      GlassCard(Modifier.fillMaxWidth()) {
+                          Row(Modifier.fillMaxWidth().padding(19.dp), verticalAlignment = Alignment.CenterVertically) {
+                              Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
+                                  CircularProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxSize(), strokeWidth = 8.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                                  Text((animated * 100).toInt().toString() + "%", fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                              }
+                              Spacer(Modifier.width(17.dp))
+                              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                  Text("Твой сегодняшний прогресс", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                  Text(done.count { id -> mine.any { it.id == id } }.toString() + " из " + mine.size + " привычек")
+                                  Text(if (mine.isEmpty()) "Добавь первую привычку в каталоге" else if (animated >= 1f) "Все запланированное выполнено" else "Продолжай в своём темпе", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                              }
+                          }
+                      }
+                  }
+                  item { SectionHeading("На сегодня", mine.size.toString() + " в списке") }
+                  if (mine.isEmpty()) item { EmptyCard("Пока здесь тихо", "Выбери привычки в каталоге. Они появятся на этом экране.") }
+                  items(mine, key = { it.id }) { h -> HabitRow(h, done.contains(h.id), { onOpen(h) }) { onDone(h) } }
+                  item { Text("Отмечай только то, что действительно сделал. Прогресс сохраняется на устройстве.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp)) }
+              }
+          }
+
+          @Composable
+          private fun CatalogPage(
+              habits: List<HabitEntity>, active: Set<String>, filter: String, setFilter: (String) -> Unit,
+              search: String, setSearch: (String) -> Unit, onOpen: (HabitEntity) -> Unit, onToggle: (String) -> Unit
+          ) {
+              val filtered = habits.filter { (filter == "Все" || it.category == filter) && it.name.contains(search, true) }
+              LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  item {
+                      Text("Каталог привычек", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                      Text("Изучи привычку, последствия и способы постепенно изменить поведение.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  item {
+                      OutlinedTextField(value = search, onValueChange = setSearch, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp), placeholder = { Text("Найти привычку") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+                  }
+                  item {
+                      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          items(filters) { f -> FilterChip(selected = filter == f, onClick = { setFilter(f) }, label = { Text(f) }) }
+                      }
+                  }
+                  item { Text(filtered.size.toString() + " привычек", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                  items(filtered, key = { it.id }) { h -> HabitRow(h, active.contains(h.id), { onOpen(h) }) { onToggle(h.id) } }
+              }
+          }
+
+          @Composable
+          private fun HabitRow(h: HabitEntity, marked: Boolean, onOpen: () -> Unit, onToggle: () -> Unit) {
+              Row(
+                  Modifier.fillMaxWidth().animateContentSize(spring(stiffness = Spring.StiffnessMedium)).clip(RoundedCornerShape(23.dp))
+                      .background(MaterialTheme.colorScheme.surface.copy(alpha = .72f))
+                      .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f), RoundedCornerShape(23.dp))
+                      .clickable { onOpen() }.padding(start = 13.dp, end = 7.dp, top = 13.dp, bottom = 13.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Box(Modifier.size(49.dp).clip(RoundedCornerShape(17.dp)).background(Color(h.color).copy(alpha = .15f)), contentAlignment = Alignment.Center) {
+                      Text(h.icon, fontSize = 22.sp)
+                  }
+                  Spacer(Modifier.width(12.dp))
+                  Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                      Text(h.name, fontWeight = FontWeight.SemiBold)
+                      Text(h.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Text("Открыть подробности", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                  }
+                  IconButton(onClick = onToggle) {
+                      Icon(if (marked) Icons.Default.CheckCircle else Icons.Default.AddCircleOutline, contentDescription = if (marked) "Убрать" else "Добавить", tint = if (marked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+              }
+          }
+
+          @Composable
+          private fun ProfilePage(habits: List<HabitEntity>, mine: List<HabitEntity>, checkins: Set<String>, xp: Int, toCatalog: () -> Unit, toToday: () -> Unit) {
+              val total = checkins.size
+              val days = checkins.map { it.substringBefore("|") }.distinct().size
+              val achievements = listOf(
+                  "Первый шаг" to (total >= 1),
+                  "Первые 10 отметок" to (total >= 10),
+                  "Постоянство" to (total >= 30),
+                  "Неделя практики" to (days >= 7),
+                  "Исследователь" to (mine.size >= 5),
+                  "Система привычек" to (mine.size >= 10)
+              )
+              val harmful = habits.firstOrNull { it.name.contains("Без курения", true) }?.let { "Курение · отказ от табака" } ?: "Отказ от алкоголя"
+              val useful = mine.firstOrNull { it.name.contains("Сон", true) || it.name.contains("Прогул", true) || it.name.contains("Заряд", true) }?.name ?: "Регулярный сон"
+              val dangerous = habits.firstOrNull { it.name.contains("Без алкоголя", true) }?.let { "Риск злоупотребления алкоголем" } ?: "Хронический недосып"
+              LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                  item {
+                      Text("Профиль", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                      Text("Твоя история и результаты — только на этом устройстве.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  item {
+                      GlassCard(Modifier.fillMaxWidth()) {
+                          Row(Modifier.fillMaxWidth().padding(19.dp), verticalAlignment = Alignment.CenterVertically) {
+                              Box(Modifier.size(60.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary) }
+                              Spacer(Modifier.width(14.dp))
+                              Column {
+                                  Text("Мой путь", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                  Text("Уровень " + (1 + xp / 500) + " · " + xp + " XP", color = MaterialTheme.colorScheme.primary)
+                                  Text(mine.size.toString() + " активных привычек", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                          }
+                      }
+                  }
+                  item { SectionHeading("Статистика", "всё время") }
+                  item {
+                      Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                          StatTile("Отметки", total.toString(), Icons.Default.CheckCircle, Modifier.weight(1f))
+                          StatTile("Дни", days.toString(), Icons.Default.CalendarMonth, Modifier.weight(1f))
+                          StatTile("Активные", mine.size.toString(), Icons.Default.Favorite, Modifier.weight(1f))
+                      }
+                  }
+                  item { SectionHeading("Достижения", achievements.count { it.second }.toString() + " / " + achievements.size) }
+                  item {
+                      GlassCard(Modifier.fillMaxWidth()) {
+                          Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                              achievements.forEach { (name, unlocked) ->
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Icon(if (unlocked) Icons.Default.EmojiEvents else Icons.Default.Lock, null, tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                                      Spacer(Modifier.width(10.dp))
+                                      Text(name, Modifier.weight(1f), fontWeight = if (unlocked) FontWeight.SemiBold else FontWeight.Normal)
+                                      Text(if (unlocked) "Получено" else "Не открыто", style = MaterialTheme.typography.labelSmall, color = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  item { SectionHeading("Анализ привычек", "справочно") }
+                  item { InsightTile("Самая вредная", harmful, "Привычка, отказ от которой может заметно снизить долгосрочный вред.") }
+                  item { InsightTile("Самая полезная", useful, "Регулярное действие с широкой пользой для повседневного самочувствия.") }
+                  item { InsightTile("Самая опасная", dangerous, "Потенциально высокий риск при регулярном или неконтролируемом поведении.") }
+                  item { SectionHeading("Информация", "о приложении") }
+                  item { MenuTile(Icons.Default.MenuBook, "Подробнее обо всём", "Источники, правила и конфиденциальность") { infoDialog = "about" } }
+                  item { MenuTile(Icons.Default.SupportAgent, "Поддержка", "Связаться с разработчиком") { infoDialog = "support" } }
+                  item { MenuTile(Icons.Default.Tune, "Как пользоваться", "Повторно открыть краткое обучение") { infoDialog = "onboarding" } }
+                  item { Text("Версия 1.1 · HabitOS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
+              }
+              when (infoDialog) {
+                  "about" -> AboutDialog { infoDialog = "" }
+                  "support" -> SupportDialog { infoDialog = "" }
+                  "onboarding" -> Onboarding(0, {}, { infoDialog = "" }, { infoDialog = "" })
+              }
+          }
+
+          @Composable
+          private fun StatTile(title: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+              GlassCard(modifier) {
+                  Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                      Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                      Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                      Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+              }
+          }
+
+          @Composable
+          private fun InsightTile(title: String, value: String, description: String) {
+              GlassCard(Modifier.fillMaxWidth()) {
+                  Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                      Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                      Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+              }
+          }
+
+          @Composable
+          private fun MenuTile(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = .72f)).clickable { onClick() }.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                  Spacer(Modifier.width(12.dp))
+                  Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                  Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+          }
+
+          private var infoDialog by mutableStateOf("")
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun HabitDetails(h: HabitEntity, active: Boolean, completed: Boolean, close: () -> Unit, toggleActive: () -> Unit, toggleDone: () -> Unit) {
+              val details = remember(h.name) { habitDescription(h.name, h.category) }
+              ModalBottomSheet(onDismissRequest = close, containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .97f), dragHandle = { BottomSheetDefaults.DragHandle() }) {
+                  LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 34.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      item {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Box(Modifier.size(57.dp).clip(RoundedCornerShape(18.dp)).background(Color(h.color).copy(alpha = .15f)), contentAlignment = Alignment.Center) { Text(h.icon, fontSize = 27.sp) }
+                              Spacer(Modifier.width(13.dp))
+                              Column { Text(h.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text(h.category, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                          }
+                      }
+                      item { DetailSection("Суть привычки", details.first, Icons.Default.Info) }
+                      item { DetailSection("Почему это важно", details.second, Icons.Default.WarningAmber) }
+                      item { DetailSection("Возможные последствия", details.third, Icons.Default.HealthAndSafety) }
+                      item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }
+                      item {
+                          Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                              OutlinedButton(onClick = toggleActive, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text(if (active) "Убрать из моих" else "Добавить в мои") }
+                              Button(onClick = toggleDone, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text(if (completed) "Отменить отметку" else "Выполнено") }
+                          }
+                      }
+                      item { Text("Материал носит образовательный характер и не заменяет консультацию врача. Риски зависят от частоты поведения, возраста и состояния здоровья.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                  }
+              }
+          }
+
+          @Composable
+          private fun DetailSection(title: String, body: String, icon: ImageVector) {
+              GlassCard(Modifier.fillMaxWidth(), 21) {
+                  Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                      Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(title, fontWeight = FontWeight.Bold) }
+                      Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                  }
+              }
+          }
+
+          private fun habitDescription(name: String, category: String): Triple<String, String, String> {
+              val n = name.lowercase(Locale.ROOT)
+              return when {
+                  "курен" in n || "никотин" in n -> Triple("Никотин вызывает зависимость. Привычка «Без курения» означает отказ от табака и снижение контакта с продуктами горения.", "Зависимость поддерживается не только никотином, но и ситуациями-триггерами: стрессом, перерывами, окружением и привычными ритуалами.", "Продолжение курения повышает риск сердечно-сосудистых заболеваний, хронических болезней лёгких и ряда видов рака. Отказ приносит пользу здоровью в любом возрасте.")
+                  "алког" in n -> Triple("Алкоголь влияет на нервную систему и многие органы. «Без алкоголя» — практика отказа или поддержания трезвости.", "Частое употребление может постепенно формировать зависимость, даже если сначала кажется контролируемым.", "Повышаются риски травм, заболеваний печени, сердца и некоторых видов рака. При физической зависимости резкая отмена может быть опасна — нужен врач.")
+                  "сон" in n || "отбой" in n || "подъём" in n || "спальн" in n -> Triple("Сон — регулярный процесс восстановления мозга и тела. Важны не только часы, но и стабильность режима и качество отдыха.", "Нерегулярный режим и постоянный недосып мешают восстановлению и сбивают биологические ритмы.", "Могут ухудшаться внимание, память, настроение и обмен веществ; хронический недостаток сна связан с повышенными рисками для здоровья.")
+                  "вода" in n || "питьев" in n -> Triple("Вода нужна для терморегуляции, транспорта веществ и нормальной работы органов. Потребность зависит от активности, климата и питания.", "Недостаток жидкости может проявляться жаждой, сухостью во рту, головной болью и снижением работоспособности.", "Выраженное обезвоживание опасно. При этом чрезмерное принудительное питьё тоже вредно — ориентируйся на жажду и медицинские рекомендации.")
+                  "витамин" in n -> Triple("Витамины — необходимые микронутриенты, которые организм получает преимущественно с пищей. Добавки нужны не всем.", "Самостоятельный приём без показаний может привести к избытку отдельных веществ и взаимодействию с лекарствами.", "Высокие дозы некоторых витаминов токсичны. Подбирай добавки по показаниям и согласовывай их с медицинским специалистом.")
+                  "заряд" in n || "растяж" in n || "пробеж" in n || "плаван" in n || "велопрогул" in n || "силов" in n || "йога" in n || "пилатес" in n || "шаг" in n || "движ" in n || "тренир" in n -> Triple("Регулярная физическая активность развивает выносливость, силу, подвижность и поддерживает работу сердечно-сосудистой системы.", "Длительная малоподвижность снижает физическую форму. Слишком резкое увеличение нагрузки, напротив, повышает риск травм.", "Регулярная умеренная активность связана с меньшим риском ряда хронических заболеваний и поддерживает психическое благополучие.")
+                  "сахар" in n || "фастфуд" in n || "овощ" in n || "фрукт" in n || "клетчат" in n || "белок" in n || "завтрак" in n || "питан" in n || "порц" in n || "голодан" in n -> Triple("Питание обеспечивает организм энергией и питательными веществами. Устойчивый рацион строится на разнообразии, а не на жёстких запретах.", "Однообразный рацион, избыток соли, сахара и ультраобработанных продуктов могут ухудшать качество питания. Чрезмерные ограничения также небезопасны.", "Длительный дисбаланс питания связан с дефицитами и повышенными рисками метаболических заболеваний. Индивидуальные диеты лучше обсуждать со специалистом.")
+                  "зуб" in n || "гигиен" in n || "нить" in n || "ополаскив" in n -> Triple("Гигиена полости рта удаляет налёт и помогает предотвращать кариес и воспаление дёсен.", "Нерегулярный уход позволяет бактериальному налёту накапливаться, особенно между зубами и у линии дёсен.", "Возможны кариес, гингивит и заболевания тканей пародонта. Регулярные осмотры помогают выявлять проблемы раньше.")
+                  "экран" in n || "соцсет" in n || "телефон" in n || "цифров" in n || "новост" in n -> Triple("Осознанное использование цифровых устройств помогает управлять вниманием и временем, а не реагировать на каждое уведомление.", "Постоянные переключения могут мешать концентрации; использование экрана перед сном у некоторых людей затрудняет засыпание.", "При бесконтрольном использовании страдают сон, продуктивность и живое общение. Полезны уведомления по расписанию и периоды без экрана.")
+                  "медитац" in n || "дых" in n || "осознан" in n || "благодар" in n || "эмоц" in n || "дневник" in n || "аффирмац" in n || "визуал" in n || "сканирован" in n || "cbt" in n -> Triple("Практика направлена на наблюдение за мыслями, эмоциями и телесными ощущениями. Она может быть частью повседневной заботы о психическом благополучии.", "Ожидание мгновенного эффекта или попытка подавлять неприятные эмоции могут вызывать разочарование. Практика не заменяет лечение.", "При стойкой тревоге, подавленности или ухудшении состояния важно обратиться за профессиональной помощью. Упражнения подбирай комфортно.")
+                  "чтени" in n || "книг" in n || "литератур" in n -> Triple("Чтение — способ получать знания, развивать язык и погружаться в художественные миры. Регулярность важнее количества страниц.", "Если откладывать чтение, сложнее поддерживать устойчивый ритуал и длительное внимание.", "Короткие ежедневные сессии помогают закрепить привычку и расширять кругозор без перегрузки.")
+                  "язык" in n || "слова" in n || "обучен" in n || "курс" in n || "код" in n || "навык" in n || "практика" in n -> Triple("Обучение строится на регулярной практике, повторении и обратной связи. Малые сессии помогают удерживать материал в памяти.", "Редкие длинные занятия часто менее устойчивы, чем короткая систематическая практика.", "Без повторения навыки постепенно забываются. Чередуй объяснение, самостоятельное применение и интервальное повторение.")
+                  "бюджет" in n || "расход" in n || "финанс" in n || "инвестиц" in n -> Triple("Финансовая осознанность — привычка фиксировать доходы, расходы и цели, чтобы принимать решения на основе реальных данных.", "Без учёта расходов легче потерять контроль над регулярными платежами и импульсивными покупками.", "Могут накапливаться долги и финансовый стресс. Начни с простого учёта; инвестиционные решения требуют отдельного изучения рисков.")
+                  "рук" in n || "уборк" in n || "проветр" in n || "стирк" in n || "посуд" in n || "постел" in n || "поряд" in n || "душ" in n -> Triple("Бытовые действия поддерживают чистоту, гигиену и комфорт окружающей среды.", "Если постоянно откладывать небольшие задачи, они накапливаются и начинают требовать больше времени и сил.", "Разделяй дела на короткие этапы и привязывай их к конкретному времени или уже существующему ритуалу.")
+                  "позвон" in n || "друз" in n || "встреч" in n || "свидан" in n || "комплимент" in n || "добрый" in n || "волонт" in n || "общен" in n -> Triple("Социальные контакты помогают поддерживать чувство связи, взаимную поддержку и принадлежность к сообществу.", "При длительной изоляции человеку может не хватать эмоциональной поддержки и повседневного общения.", "Поддерживай посильный контакт: короткое сообщение, звонок или встреча без давления и обязательств.")
+                  "план" in n || "приоритет" in n || "pomodoro" in n || "работ" in n || "тайм" in n || "задач" in n || "почт" in n || "замет" in n || "идей" in n || "ревью" in n -> Triple("Организация дел помогает вынести задачи из головы, определить приоритеты и распределить нагрузку.", "Без ясного плана срочные мелочи могут вытеснять важные задачи, а постоянные переключения повышают утомляемость.", "Выбери 1–3 приоритета, разбей крупные задачи на шаги и оставь буфер для отдыха и непредвиденных дел.")
+                  else -> Triple("«" + name + "» — повторяющееся действие из категории «" + category + "». Его смысл — превратить полезное намерение в понятный и выполнимый ритуал.", "Если не уделять действию внимания, желаемый результат может не появляться, а старый сценарий поведения — сохраняться. Слишком строгие цели также снижают устойчивость.", "Начни с минимального шага, привяжи его к существующему событию дня и отмечай выполнение. Если пропустил день, просто вернись к практике без самокритики.")
+              }
+          }
+
+          private fun habitTips(name: String): String {
+              val n = name.lowercase(Locale.ROOT)
+              return when {
+                  "курен" in n || "никотин" in n -> "Определи триггеры, убери сигареты и аксессуары из доступа, заранее подготовь замену ритуалу. Поддержка врача и программы отказа заметно повышает шансы. При необходимости обсуди никотинзаместительную терапию."
+                  "алког" in n -> "Записывай ситуации, в которых хочется выпить, заранее планируй альтернативу и попроси поддержки. При ежедневном употреблении или симптомах отмены не прекращай резко без медицинской помощи."
+                  "сон" in n || "отбой" in n -> "Сохраняй стабильное время подъёма, приглушай свет вечером, проветривай комнату и ограничь кофеин во второй половине дня. Меняй режим постепенно."
+                  "вода" in n -> "Поставь бутылку рядом, пей регулярно по жажде и учитывай жару и физическую нагрузку. Не устанавливай чрезмерную норму без медицинских показаний."
+                  "спорт" in n || "пробеж" in n || "тренир" in n || "заряд" in n || "шаг" in n || "плаван" in n -> "Начни с комфортной продолжительности, разминки и постепенного увеличения нагрузки. Запланируй дни восстановления и остановись при боли или плохом самочувствии."
+                  "питан" in n || "сахар" in n || "фастфуд" in n -> "Добавляй полезные продукты постепенно, планируй доступные блюда и не дели еду на «хорошую» и «плохую». Избегай экстремальных ограничений."
+                  "чтени" in n || "книг" in n -> "Положи книгу на видное место и начни с 5 страниц или 10 минут в день. Выбирай то, что интересно именно тебе."
+                  "экран" in n || "телефон" in n || "соцсет" in n -> "Отключи необязательные уведомления, вынеси отвлекающие приложения с главного экрана и назначь короткие интервалы без телефона."
+                  "дневник" in n || "медитац" in n || "дых" in n -> "Выделяй 2–5 минут, используй простой шаблон и не требуй от себя идеального результата. Если упражнение вызывает дискомфорт, остановись."
+                  else -> "Сделай действие настолько простым, чтобы его можно было выполнить даже в загруженный день. Привяжи его к привычному ритуалу, подготовь всё заранее и отслеживай регулярность."
+              }
+          }
+
+          @Composable
+          private fun SectionHeading(title: String, subtitle: String) {
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                  Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+              }
+          }
+
+          @Composable
+          private fun EmptyCard(title: String, body: String) {
+              GlassCard(Modifier.fillMaxWidth()) {
+                  Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                      Icon(Icons.Default.Spa, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                      Text(title, fontWeight = FontWeight.Bold)
+                      Text(body, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+              }
+          }
+
+          @Composable
+          private fun AboutDialog(close: () -> Unit) {
+              AlertDialog(
+                  onDismissRequest = close,
+                  title = { Text("Подробнее обо всём") },
+                  text = {
+                      Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          Text("Источники и содержание", fontWeight = FontWeight.Bold)
+                          Text("Справочные описания подготовлены с опорой на открытые энциклопедические материалы, в том числе Википедию. Названия и структура каталога адаптированы для HabitOS; тексты сокращены и переформулированы. Это не официальный медицинский справочник.")
+                          Text("Лицензирование", fontWeight = FontWeight.Bold)
+                          Text("Материалы Википедии распространяются на условиях Creative Commons Attribution-ShareAlike (CC BY-SA). Оригинальные статьи и история правок доступны на wikipedia.org. При повторном использовании производных материалов необходимо сохранять атрибуцию и соблюдать условия лицензии.")
+                          Text("Назначение приложения", fontWeight = FontWeight.Bold)
+                          Text("HabitOS — инструмент самоорганизации и отслеживания личных целей. Приложение не диагностирует заболевания, не назначает лечение и не гарантирует медицинский результат. При вопросах о здоровье обращайся к квалифицированному специалисту.")
+                          Text("Конфиденциальность", fontWeight = FontWeight.Bold)
+                          Text("Список выбранных привычек и отметки прогресса сохраняются локально на устройстве. Удаление приложения или очистка его данных может удалить локальную историю. Не добавляй в заметки чувствительные сведения.")
+                          Text("Правила использования", fontWeight = FontWeight.Bold)
+                          Text("Используй приложение законно и по назначению. Не воспринимай рейтинги привычек как персональную медицинскую оценку: это общие ориентиры, а не индивидуальный вывод.")
+                          Text("Разработка и обратная связь", fontWeight = FontWeight.Bold)
+                          Text("HabitOS развивается. Ошибки и предложения можно отправить через раздел «Поддержка».")
+                      }
+                  },
+                  confirmButton = { TextButton(onClick = close) { Text("Понятно") } }
+              )
+          }
+
+          @Composable
+          private fun SupportDialog(close: () -> Unit) {
+              val uri = LocalUriHandler.current
+              AlertDialog(
+                  onDismissRequest = close,
+                  title = { Text("Поддержка HabitOS") },
+                  text = {
+                      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                          Text("Нашёл ошибку или есть идея? Напиши нам.")
+                          Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable { uri.openUri("https://t.me/HobitOSsupport") }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                              Icon(Icons.Default.Send, null, tint = MaterialTheme.colorScheme.primary)
+                              Spacer(Modifier.width(10.dp))
+                              Column { Text("Telegram", fontWeight = FontWeight.SemiBold); Text("@HobitOSsupport", color = MaterialTheme.colorScheme.primary) }
+                          }
+                          Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable { uri.openUri("mailto:HabitOS.support@gmail.com") }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                              Icon(Icons.Default.Email, null, tint = MaterialTheme.colorScheme.primary)
+                              Spacer(Modifier.width(10.dp))
+                              Column { Text("Gmail", fontWeight = FontWeight.SemiBold); Text("HabitOS.support@gmail.com", color = MaterialTheme.colorScheme.primary) }
+                          }
+                          Text("Больше средств обратной связи скоро...", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                      }
+                  },
+                  confirmButton = { TextButton(onClick = close) { Text("Закрыть") } }
+              )
+          }
+
+          @Composable
+          private fun Onboarding(page: Int, next: () -> Unit, finish: () -> Unit, skip: () -> Unit) {
+              val slides = listOf(
+                  "Добро пожаловать в HabitOS" to "Приложение помогает выстраивать полезные действия, отслеживать регулярность и лучше понимать свои повседневные привычки.",
+                  "Начни с малого" to "Не нужно добавлять десятки целей. Выбери одну-две привычки, которые действительно важны сейчас. Например: прогулка 10 минут или чтение пяти страниц.",
+                  "Изучи привычку" to "Открой карточку в каталоге: там есть объяснение, почему привычка важна, возможные последствия и практические советы.",
+                  "Собери свой список" to "Нажми «Добавить в мои». Выбранные привычки появятся на главном экране. Например, добавь режим сна и короткую прогулку.",
+                  "Отмечай прогресс" to "Когда выполнишь действие, нажми «Выполнено». Отметки, выбранные привычки и достижения сохраняются на устройстве даже после закрытия приложения.",
+                  "Твой темп — правильный темп" to "Пропуск не обнуляет твои усилия. Возвращайся к практике спокойно. HabitOS — помощник, а не система наказаний."
+              )
+              Dialog(onDismissRequest = skip) {
+                  GlassCard(Modifier.fillMaxWidth(), 30) {
+                      Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                              Text("HabitOS · Знакомство", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                              Text((page + 1).toString() + " / 6", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          }
+                          Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                              repeat(6) { i -> Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(if (i <= page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) }
+                          }
+                          Box(Modifier.fillMaxWidth().height(105.dp).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer))), contentAlignment = Alignment.Center) {
+                              Icon(when (page) { 0 -> Icons.Default.AutoAwesome; 1 -> Icons.Default.Flag; 2 -> Icons.Default.MenuBook; 3 -> Icons.Default.Favorite; 4 -> Icons.Default.Insights; else -> Icons.Default.Spa }, null, modifier = Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
+                          }
+                          Text(slides[page].first, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                          Text(slides[page].second, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                          if (page == 1) ExampleBox("Пример", "Прогулка 10 минут после обеда — конкретно, понятно и выполнимо.")
+                          if (page == 2) ExampleBox("Пример", "«Сон 8 часов»: изучи влияние режима сна и выбери комфортное время отхода ко сну.")
+                          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                              TextButton(onClick = skip) { Text("Пропустить") }
+                              Button(onClick = { if (page == 5) finish() else next() }, shape = RoundedCornerShape(15.dp)) { Text(if (page == 5) "Начать" else "Далее"); Spacer(Modifier.width(6.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(17.dp)) }
                           }
                       }
                   }
               }
-              selected?.let { h -> HabitDetails(h, active.contains(h.id), { selected = null }, { toggle(h.id) }) }
           }
 
-          @Composable private fun ProgressCard(value: Float, done: Int, total: Int) {
-              val p by animateFloatAsState(value, label = "progress")
-              Card(shape = RoundedCornerShape(27.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                  Row(Modifier.fillMaxWidth().padding(19.dp), verticalAlignment = Alignment.CenterVertically) {
-                      Box(Modifier.size(78.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(progress = { p }, modifier = Modifier.fillMaxSize(), strokeWidth = 8.dp); Text((p*100).toInt().toString()+"%", fontWeight = FontWeight.Bold, fontSize = 20.sp) }
-                      Spacer(Modifier.width(17.dp)); Column { Text("Твой прогресс", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(done.toString()+" из "+total+" на сегодня"); Text(if(total == 0) "Начни с одной привычки" else if(p == 1f) "Отличная работа! ✨" else "Продолжай в своём темпе", style = MaterialTheme.typography.labelMedium) }
-                  }
+          @Composable
+          private fun ExampleBox(title: String, body: String) {
+              Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Text(title, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                  Text(body, style = MaterialTheme.typography.bodySmall)
               }
           }
-          @Composable private fun Header(title: String, meta: String) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(meta, color = MaterialTheme.colorScheme.primary) } }
-          @Composable private fun HabitCard(h: HabitEntity, marked: Boolean, open: () -> Unit, toggle: () -> Unit) {
-              Card(Modifier.fillMaxWidth().animateContentSize().clickable { open() }, shape = RoundedCornerShape(23.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                  Row(Modifier.padding(start=14.dp,end=8.dp,top=12.dp,bottom=12.dp), verticalAlignment = Alignment.CenterVertically) {
-                      Box(Modifier.size(47.dp).clip(RoundedCornerShape(16.dp)).background(Color(h.color).copy(alpha=.14f)), contentAlignment = Alignment.Center) { Text(h.icon, fontSize=23.sp) }
-                      Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(h.name, fontWeight = FontWeight.SemiBold); Text(h.category, style=MaterialTheme.typography.labelMedium, color=MaterialTheme.colorScheme.onSurfaceVariant); Text("Описание · последствия · советы", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.primary) }
-                      IconButton(onClick=toggle) { Icon(if(marked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint=if(marked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
-                  }
-              }
-          }
-          @Composable private fun EmptyState(title: String, body: String) { Card(shape=RoundedCornerShape(23.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer)) { Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment=Alignment.CenterHorizontally) { Icon(Icons.Default.Spa, null, tint=MaterialTheme.colorScheme.primary, modifier=Modifier.size(34.dp)); Text(title, fontWeight=FontWeight.Bold); Text(body, color=MaterialTheme.colorScheme.onSurfaceVariant) } } }
 
-          @OptIn(ExperimentalMaterial3Api::class)
-          @Composable private fun HabitDetails(h: HabitEntity, active: Boolean, close: () -> Unit, toggle: () -> Unit) {
-              val info = remember(h.name) { detailsFor(h.name, h.category) }
-              ModalBottomSheet(onDismissRequest=close, containerColor=MaterialTheme.colorScheme.surface) {
-                  LazyColumn(Modifier.fillMaxWidth(), contentPadding=PaddingValues(start=21.dp,end=21.dp,bottom=30.dp), verticalArrangement=Arrangement.spacedBy(13.dp)) {
-                      item { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(59.dp).clip(RoundedCornerShape(19.dp)).background(Color(h.color).copy(alpha=.15f)), contentAlignment=Alignment.Center) { Text(h.icon, fontSize=29.sp) }; Spacer(Modifier.width(13.dp)); Column { Text(h.name, style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold); Text(h.category, color=MaterialTheme.colorScheme.onSurfaceVariant) } } }
-                      item { DetailBlock("Что это такое", info.first, Icons.Default.Info) }
-                      item { DetailBlock("Если не следить", info.second, Icons.Default.WarningAmber) }
-                      item { DetailBlock("Что поможет", info.third, Icons.Default.Lightbulb) }
-                      item { Button(onClick=toggle, modifier=Modifier.fillMaxWidth().height(54.dp), shape=RoundedCornerShape(17.dp)) { Icon(if(active) Icons.Default.CheckCircle else Icons.Default.AddCircle, null); Spacer(Modifier.width(8.dp)); Text(if(active) "Уже в моих привычках · убрать" else "Я сейчас работаю над этим") } }
-                      item { Text("Общая образовательная информация, не диагноз. Последствия зависят от частоты поведения и индивидуальных особенностей.", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant) }
-                  }
-              }
-          }
-          @Composable private fun DetailBlock(title: String, body: String, icon: androidx.compose.ui.graphics.vector.ImageVector) { Card(shape=RoundedCornerShape(21.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer)) { Column(Modifier.padding(16.dp)) { Row(verticalAlignment=Alignment.CenterVertically) { Icon(icon,null,tint=MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(title,fontWeight=FontWeight.Bold) }; Spacer(Modifier.height(7.dp)); Text(body, color=MaterialTheme.colorScheme.onSurfaceVariant) } } }
-
-          private fun detailsFor(name: String, category: String): Triple<String,String,String> {
-              val n=name.lowercase()
+          private fun greeting(): String {
+              val hour = java.time.LocalTime.now().hour
               return when {
-                  "кур" in n || "никотин" in n -> Triple("Отказ от табака и никотина постепенно уменьшает воздействие веществ, вызывающих зависимость.","Продолжение употребления повышает риски для сердца, сосудов и лёгких, а зависимость может закрепляться.","Отслеживай триггеры, подготовь замену ритуалу и обратись к врачу или в программу отказа. При сильной зависимости профессиональная помощь особенно важна.")
-                  "алког" in n -> Triple("Эта привычка связана с употреблением алкоголя или отказом от него.","Регулярное употребление может ухудшать сон, настроение и работу печени, а также повышать риск зависимости. Резкая отмена при зависимости бывает опасна.","Отмечай ситуации-триггеры и ищи поддержку. При ежедневном или обильном употреблении обсуди безопасный план с врачом.")
-                  "соцсет" in n || "телефон" in n || "экран" in n || "цифров" in n -> Triple("Осознанное использование экрана помогает возвращать внимание к важным делам.","Бесконтрольное использование может отнимать время, мешать концентрации и сдвигать сон.","Отключи лишние уведомления, введи короткие периоды без телефона и не бери его в кровать.")
-                  "сон" in n || "отбой" in n || "подъём" in n -> Triple("Регулярный режим сна поддерживает восстановление, внимание и эмоциональную устойчивость.","Постоянный недосып может ухудшать концентрацию, настроение и общее самочувствие.","Сохраняй стабильное время подъёма, сдвигай сон постепенно и создай спокойный вечерний ритуал.")
-                  "вода" in n || "питьев" in n -> Triple("Достаточное поступление жидкости поддерживает нормальную работу организма.","Недостаток жидкости может вызывать жажду, головную боль и усталость. Потребность индивидуальна.","Держи воду рядом и пей по жажде. Не заставляй себя пить чрезмерно и учитывай рекомендации врача.")
-                  "движ" in n || "пробеж" in n || "заряд" in n || "шаг" in n || "тренир" in n -> Triple("Регулярное движение поддерживает выносливость, мышцы и здоровье сердца.","Длительная малоподвижность связана с ухудшением физической формы и повышением ряда рисков.","Начни с комфортной нагрузки на 5–10 минут, увеличивай её постепенно и оставляй время на восстановление.")
-                  "сахар" in n || "фастфуд" in n || "овощ" in n || "фрукт" in n || "завтрак" in n -> Triple("Разнообразное питание помогает получать энергию и необходимые вещества.","Однообразный рацион с избытком ультраобработанных продуктов может ухудшать качество питания.","Не вводи жёстких запретов: постепенно добавляй полезные продукты и стремись к разнообразию.")
-                  "чтени" in n || "книг" in n -> Triple("Чтение расширяет словарный запас, поддерживает обучение и тренирует внимание.","Без регулярной практики может быть сложнее поддерживать привычку к сосредоточенному чтению.","Начни с нескольких страниц в день и выбери тему, которая тебе действительно интересна.")
-                  "медитац" in n || "дых" in n || "осознан" in n -> Triple("Практика помогает сделать паузу, заметить своё состояние и переключить внимание.","Без отдыха и способов справляться со стрессом напряжение может накапливаться.","Выделяй 2–5 минут в спокойном месте. Если практика усиливает дискомфорт, остановись и выбери другой способ поддержки.")
-                  "зуб" in n || "гигиен" in n -> Triple("Регулярная гигиена помогает поддерживать здоровье зубов и дёсен.","Нерегулярный уход повышает вероятность налёта, кариеса и воспаления дёсен.","Привяжи уход к утреннему и вечернему ритуалу; при проблемах обратись к стоматологу.")
-                  else -> Triple("Это повторяющееся действие из категории «"+category+"». Оно помогает выстроить более устойчивый распорядок.","Если постоянно откладывать действие, желаемый результат может не появляться, а старый сценарий поведения закрепляться.","Сделай первый шаг настолько маленьким, чтобы выполнить его сегодня. Привяжи его к уже существующему действию и отмечай прогресс без самокритики.")
+                  hour < 5 -> "Поздний вечер"
+                  hour < 12 -> "Доброе утро"
+                  hour < 18 -> "Хорошего дня"
+                  else -> "Добрый вечер"
               }
           }
           KOTLIN
-          echo "Redesigned HabitOS UI written"
+          echo "HabitOS glass redesign written"
           python3 - <<'PY'
           from pathlib import Path
           p=Path('app/src/main/java/com/habitos/app/MainActivity.kt')
@@ -241,7 +649,6 @@ jobs:
                   }'''
           if marker not in s: raise SystemExit('MainActivity onCreate marker missing')
           p.write_text(s.replace(marker, code, 1))
-          print('Requested the highest supported display refresh mode')
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
