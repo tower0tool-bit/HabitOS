@@ -18,6 +18,13 @@ jobs:
         run: |
           base64 -d habitos-source.tar.gz.b64 > /tmp/habitos-source.tar.gz
           tar -xzf /tmp/habitos-source.tar.gz --strip-components=1
+      - name: Inspect restored UI source
+        run: |
+          echo '--- PROJECT FILES ---'
+          find app/src/main -type f | sort
+          for f in app/src/main/java/com/habitos/app/ui/*.kt app/src/main/java/com/habitos/app/data/*.kt app/src/main/AndroidManifest.xml app/build.gradle*; do
+            if [ -f "$f" ]; then echo "--- $f ---"; sed -n '1,260p' "$f"; fi
+          done
       - name: Repair escaped Kotlin newlines
         run: |
           python3 - <<'PY'
