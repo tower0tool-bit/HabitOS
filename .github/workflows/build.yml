@@ -656,58 +656,24 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
-          p = Path("app/src/main/java/com/habitos/app/ui/HabitApp.kt")
-          s = p.read_text()
-          def replace(old, new, label):
+          p=Path("app/src/main/java/com/habitos/app/ui/HabitApp.kt")
+          s=p.read_text()
+          def sub(pattern, replacement, label):
               global s
-              if old not in s:
-                  raise SystemExit("Missing expected UI fragment: " + label)
-              s = s.replace(old, new, 1)
-          replace("""              val habits by vm.habits.collectAsState()
-              val context = LocalContext.current""", """              val habits by vm.habits.collectAsState()
-              val uniqueHabits = habits.distinctBy { it.name.trim().lowercase(Locale.ROOT) }
-              val context = LocalContext.current""", "dedupe")
-          replace("val mine = habits.filter { active.contains(it.id) }", "val mine = uniqueHabits.filter { active.contains(it.id) }", "active dedupe")
-          replace("""              MaterialTheme {
-                  Scaffold(""", """              MaterialTheme(
-                  colorScheme = darkColorScheme(
-                      primary = Color.White, onPrimary = Color(0xFF101114),
-                      background = Color(0xFF090A0C), onBackground = Color.White,
-                      surface = Color(0xFF17181B), onSurface = Color.White,
-                      surfaceVariant = Color(0xFF24262A), onSurfaceVariant = Color.White,
-                      primaryContainer = Color(0xFF292B30), onPrimaryContainer = Color.White,
-                      secondary = Color.White, onSecondary = Color(0xFF101114),
-                      tertiary = Color.White, onTertiary = Color(0xFF101114),
-                      outline = Color(0xFF55585F), outlineVariant = Color(0xFF36383E)
-                  )
-              ) {
-                  Scaffold(""", "dark theme")
-          s = s.replace("CatalogPage(habits, active,", "CatalogPage(uniqueHabits, active,")
-          s = s.replace("ProfilePage(habits, mine,", "ProfilePage(uniqueHabits, mine,")
-          replace("""                  if (!onboardingDone) Onboarding(onboardingPage, { onboardingPage = (onboardingPage + 1).coerceAtMost(5) }, {
-                      onboardingDone = true
-                      prefs.edit().putBoolean("onboarding_v2", true).apply()
-                  }, { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() })""", """                  if (!onboardingDone) Onboarding(
-                      finish = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() },
-                      skip = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() }
-                  )""", "first onboarding")
-          replace("""          private fun GlassCard(
-              modifier: Modifier = Modifier,
-              radius: Int = 26,
-              content: @Composable ColumnScope.() -> Unit
-          ) {
-              val shape = RoundedCornerShape(radius.dp)
-              Card(
-                  modifier = modifier.border(BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .62f), MaterialTheme.colorScheme.primary.copy(alpha = .12f), Color.White.copy(alpha = .18f)))), shape),
-                  shape = shape,
-                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .72f)),
-                  elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
-              ) { Column(Modifier.background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surface.copy(alpha = .92f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .34f)))), content = content) }
-          }""", """          private fun OneUiCard(
-              modifier: Modifier = Modifier,
-              radius: Int = 26,
-              content: @Composable ColumnScope.() -> Unit
-          ) {
+              s,n=re.subn(pattern,replacement,s,count=1,flags=re.M|re.S)
+              if n != 1: raise SystemExit("Patch pattern not found: "+label)
+          sub(r'^(\s*)val habits by vm\.habits\.collectAsState\(\)\n\1val context = LocalContext\.current',
+              r'\1val habits by vm.habits.collectAsState()\n\1val uniqueHabits = habits.distinctBy { it.name.trim().lowercase(Locale.ROOT) }\n\1val context = LocalContext.current',
+              "unique habit catalog")
+          s=s.replace("val mine = habits.filter { active.contains(it.id) }","val mine = uniqueHabits.filter { active.contains(it.id) }")
+          s=s.replace("CatalogPage(habits, active,","CatalogPage(uniqueHabits, active,")
+          s=s.replace("ProfilePage(habits, mine,","ProfilePage(uniqueHabits, mine,")
+          sub(r'^(\s*)MaterialTheme \{\n\1    Scaffold\(',
+              r'\1MaterialTheme(\n\1    colorScheme = darkColorScheme(\n\1        primary = Color.White, onPrimary = Color(0xFF101114),\n\1        background = Color(0xFF090A0C), onBackground = Color.White,\n\1        surface = Color(0xFF17181B), onSurface = Color.White,\n\1        surfaceVariant = Color(0xFF24262A), onSurfaceVariant = Color.White,\n\1        primaryContainer = Color(0xFF292B30), onPrimaryContainer = Color.White,\n\1        secondary = Color.White, onSecondary = Color(0xFF101114),\n\1        tertiary = Color.White, onTertiary = Color(0xFF101114),\n\1        outline = Color(0xFF55585F), outlineVariant = Color(0xFF36383E)\n\1    )\n\1) {\n\1    Scaffold(',
+              "dark palette")
+          sub(r'@Composable\nprivate fun GlassCard\(.*?\n\}\n(?=@Composable\nprivate fun TodayPage)',
+              '''@Composable
+          private fun OneUiCard(modifier: Modifier = Modifier, radius: Int = 26, content: @Composable ColumnScope.() -> Unit) {
               val shape = RoundedCornerShape(radius.dp)
               Card(
                   modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
@@ -715,19 +681,32 @@ jobs:
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                   elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
               ) { Column(content = content) }
-          }""", "remove glass card")
-          s = s.replace("GlassCard(", "OneUiCard(")
-          s = s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .72f)", "MaterialTheme.colorScheme.surface")
-          s = s.replace("Color(h.color).copy(alpha = .15f)", "Color(0xFF292B30)")
-          s = s.replace("containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .94f)", "containerColor = MaterialTheme.colorScheme.surface")
-          s = s.replace("containerColor = MaterialTheme.colorScheme.background.copy(alpha = .82f)", "containerColor = MaterialTheme.colorScheme.background")
-          s = s.replace("containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .97f)", "containerColor = MaterialTheme.colorScheme.surface")
-          s = s.replace("""              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(MaterialTheme.colorScheme.surface).clickable { onClick() }.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {""", """              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(19.dp)).clickable { onClick() }.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {""")
-          replace("""                      item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }""", """                      item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }
-                      item { DetailSection("Практическая цель", habitGoal(h.name), Icons.Default.Flag) }
-                      item { DetailSection("Частые ошибки", habitMistakes(h.name), Icons.Default.ErrorOutline) }
-                      item { DetailSection("Как отслеживать результат", habitTracking(h.name), Icons.Default.Timeline) }""", "more habit details")
-          replace("          private fun habitTips(name: String): String {", """          private fun habitGoal(name: String): String =
+          }
+
+          ''',
+              "solid One UI card")
+          s=s.replace("GlassCard(","OneUiCard(")
+          s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .72f)","MaterialTheme.colorScheme.surface")
+          s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .94f)","MaterialTheme.colorScheme.surface")
+          s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .97f)","MaterialTheme.colorScheme.surface")
+          s=s.replace("MaterialTheme.colorScheme.background.copy(alpha = .82f)","MaterialTheme.colorScheme.background")
+          s=s.replace("Color(h.color).copy(alpha = .15f)","Color(0xFF292B30)")
+          s=s.replace("background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer)))","background(MaterialTheme.colorScheme.surfaceVariant)")
+          s=s.replace("background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f))","background(MaterialTheme.colorScheme.surfaceVariant)")
+          s=s.replace("containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .97f)","containerColor = MaterialTheme.colorScheme.surface")
+          s=s.replace("Onboarding(0, {}, { infoDialog = \"\" }, { infoDialog = \"\" })","Onboarding({ infoDialog = \"\" }, { infoDialog = \"\" })")
+          sub(r'private fun Onboarding\(page: Int, next: \(\) -> Unit, finish: \(\) -> Unit, skip: \(\) -> Unit\) \{\n\s*val slides = listOf\(',
+              'private fun Onboarding(finish: () -> Unit, skip: () -> Unit) {\n    var page by remember { mutableIntStateOf(0) }\n    val slides = listOf(',
+              "onboarding internal state")
+          sub(r'if \(!onboardingDone\) Onboarding\(onboardingPage, \{ onboardingPage = \(onboardingPage \+ 1\)\.coerceAtMost\(5\) \}, \{\s*onboardingDone = true\s*prefs\.edit\(\)\.putBoolean\("onboarding_v2", true\)\.apply\(\)\s*\}, \{ onboardingDone = true; prefs\.edit\(\)\.putBoolean\("onboarding_v2", true\)\.apply\(\) \}\)',
+              'if (!onboardingDone) Onboarding(\n        finish = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() },\n        skip = { onboardingDone = true; prefs.edit().putBoolean("onboarding_v2", true).apply() }\n    )',
+              "first-run onboarding callbacks")
+          s=s.replace("if (page == 5) finish() else next()","if (page >= 5) finish() else page += 1")
+          s=s.replace("Button(onClick = { if (page >= 5) finish() else page += 1 }, shape = RoundedCornerShape(15.dp))",
+              "Button(onClick = { if (page >= 5) finish() else page += 1 }, shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34363B), contentColor = Color.White))")
+          s=s.replace('item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }',
+              'item { DetailSection("Как внедрить или изменить", habitTips(h.name), Icons.Default.Lightbulb) }\n            item { DetailSection("Практическая цель", habitGoal(h.name), Icons.Default.Flag) }\n            item { DetailSection("Частые ошибки", habitMistakes(h.name), Icons.Default.ErrorOutline) }\n            item { DetailSection("Как отслеживать результат", habitTracking(h.name), Icons.Default.Timeline) }')
+          s=s.replace("private fun habitTips(name: String): String {",'''private fun habitGoal(name: String): String =
               "Сформулируй личный и измеримый ориентир для привычки «" + name + "». Выбери минимальную версию действия, которую реально выполнить в обычный день, и облегчённую версию для загруженного дня. Учитывай свой график, возможности и самочувствие."
 
           private fun habitMistakes(name: String): String =
@@ -736,48 +715,31 @@ jobs:
           private fun habitTracking(name: String): String =
               "Отмечай факт выполнения привычки «" + name + "» сразу после действия. Раз в неделю оцени регулярность, лёгкость начала и препятствия. Если выполнять трудно, уменьши первый шаг или измени привязку ко времени. Сравнивай результат со своей предыдущей неделей."
 
-          private fun habitTips(name: String): String {""", "detail helper functions")
-          replace("""                  else -> Triple("«" + name + "» — повторяющееся действие из категории «" + category + "». Его смысл — превратить полезное намерение в понятный и выполнимый ритуал.", "Если не уделять действию внимания, желаемый результат может не появляться, а старый сценарий поведения — сохраняться. Слишком строгие цели также снижают устойчивость.", "Начни с минимального шага, привяжи его к существующему событию дня и отмечай выполнение. Если пропустил день, просто вернись к практике без самокритики.")""", """                  else -> Triple(
+          private fun habitTips(name: String): String {''')
+          s=s.replace('''else -> Triple("«" + name + "» — повторяющееся действие из категории «" + category + "». Его смысл — превратить полезное намерение в понятный и выполнимый ритуал.", "Если не уделять действию внимания, желаемый результат может не появляться, а старый сценарий поведения — сохраняться. Слишком строгие цели также снижают устойчивость.", "Начни с минимального шага, привяжи его к существующему событию дня и отмечай выполнение. Если пропустил день, просто вернись к практике без самокритики.")''',
+          '''else -> Triple(
                       "«" + name + "» — конкретное повседневное действие, которое ты хочешь закрепить. Определи, что именно сделать, когда это сделать и какой сигнал будет напоминать о начале. Регулярное повторение небольшого шага обычно устойчивее редких попыток выполнить большую цель.",
                       "Если действие остаётся расплывчатым, его легко откладывать: каждый раз приходится заново принимать решение. Слишком большой объём, отсутствие подходящего времени и ожидание мгновенного результата мешают закреплению. Один пропуск не отменяет предыдущие усилия.",
                       "Регулярное выполнение «" + name + "» может постепенно сделать действие более привычным и снизить необходимость каждый раз планировать его с нуля. Эффект зависит от содержания привычки и индивидуальных обстоятельств; это общий ориентир, а не медицинский прогноз."
-                  )""", "detailed fallback")
-          replace("""          private fun Onboarding(page: Int, next: () -> Unit, finish: () -> Unit, skip: () -> Unit) {
-              val slides = listOf(""", """          private fun Onboarding(finish: () -> Unit, skip: () -> Unit) {
-              var page by remember { mutableIntStateOf(0) }
-              val slides = listOf(""", "onboarding local state")
-          s = s.replace('Onboarding(0, {}, { infoDialog = "" }, { infoDialog = "" })', 'Onboarding({ infoDialog = "" }, { infoDialog = "" })')
-          replace("""                              Button(onClick = { if (page == 5) finish() else next() }, shape = RoundedCornerShape(15.dp)) { Text(if (page == 5) "Начать" else "Далее"); Spacer(Modifier.width(6.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(17.dp)) }""", """                              Button(
-                                  onClick = { if (page >= 5) finish() else page += 1 },
-                                  shape = RoundedCornerShape(16.dp),
-                                  colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34363B), contentColor = Color.White)
-                              ) { Text(if (page >= 5) "Начать" else "Далее"); Spacer(Modifier.width(6.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(17.dp)) }""", "onboarding next action")
-          s = s.replace("background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer)))", "background(MaterialTheme.colorScheme.surfaceVariant)")
-          s = s.replace("background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f))", "background(MaterialTheme.colorScheme.surfaceVariant)")
+                  )''')
           p.write_text(s)
 
-          res = Path("app/src/main/res")
-          (res / "drawable").mkdir(parents=True, exist_ok=True)
-          (res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
-          (res / "values").mkdir(parents=True, exist_ok=True)
-          (res / "drawable/ic_habitos_foreground.xml").write_text('''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+          res=Path("app/src/main/res")
+          for d in ("drawable","mipmap-anydpi-v26","values"): (res/d).mkdir(parents=True,exist_ok=True)
+          (res/"drawable/ic_habitos_foreground.xml").write_text('''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
               <path android:fillColor="#FFFFFFFF" android:pathData="M30,25 L39,25 L39,48 L69,48 L69,25 L78,25 L78,83 L69,83 L69,57 L39,57 L39,83 L30,83 Z"/>
           </vector>''')
-          (res / "mipmap-anydpi-v26/ic_launcher.xml").write_text('''<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+          (res/"mipmap-anydpi-v26/ic_launcher.xml").write_text('''<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@color/ic_launcher_background"/>
               <foreground android:drawable="@drawable/ic_habitos_foreground"/>
           </adaptive-icon>''')
-          (res / "values/ic_launcher_background.xml").write_text('<resources><color name="ic_launcher_background">#090A0C</color></resources>')
-          manifest = Path("app/src/main/AndroidManifest.xml")
-          m = manifest.read_text()
-          if 'android:icon=' in m:
-              m = re.sub(r'android:icon="[^"]+"', 'android:icon="@mipmap/ic_launcher"', m, count=1)
-          else:
-              m = m.replace('<application', '<application android:icon="@mipmap/ic_launcher"', 1)
-          if 'android:roundIcon=' in m:
-              m = re.sub(r'android:roundIcon="[^"]+"', 'android:roundIcon="@mipmap/ic_launcher"', m, count=1)
+          (res/"values/ic_launcher_background.xml").write_text('<resources><color name="ic_launcher_background">#090A0C</color></resources>')
+          manifest=Path("app/src/main/AndroidManifest.xml")
+          m=manifest.read_text()
+          m=re.sub(r'android:icon="[^"]+"','android:icon="@mipmap/ic_launcher"',m,count=1) if 'android:icon=' in m else m.replace('<application','<application android:icon="@mipmap/ic_launcher"',1)
+          if 'android:roundIcon=' in m: m=re.sub(r'android:roundIcon="[^"]+"','android:roundIcon="@mipmap/ic_launcher"',m,count=1)
           manifest.write_text(m)
-          print("Applied dark One UI styling, onboarding fix, habit deduplication, expanded details and launcher icon.")
+          print("One UI dark theme, onboarding, habit details, duplicate filtering and app icon applied.")
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
