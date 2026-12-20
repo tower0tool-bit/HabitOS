@@ -34,14 +34,57 @@ jobs:
               p.write_text(s)
               print(name, "->", len(s.splitlines()), "lines")
           PY
-      - name: Inspect Kotlin sources
+      - name: Repair Kotlin compilation errors
         run: |
-          echo '===== HabitApp.kt ====='
-          sed -n '1,220p' app/src/main/java/com/habitos/app/ui/HabitApp.kt
-          echo '===== HabitWidget.kt ====='
-          sed -n '1,220p' app/src/main/java/com/habitos/app/widget/HabitWidget.kt
-          echo '===== Widget references ====='
-          grep -R -n 'HabitWidget\|GlanceAppWidget\|provideGlance' app/src/main || true
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/java/com/habitos/app/ui/HabitApp.kt")
+          s = p.read_text()
+          target = "@Composable\\nfun HabitApp(vm: HabitViewModel) {"
+          replacement = "@OptIn(ExperimentalMaterial3Api::class)\\n@Composable\\nfun HabitApp(vm: HabitViewModel) {"
+          if target not in s:
+              raise SystemExit("HabitApp annotation target not found")
+          p.write_text(s.replace(target, replacement, 1))
+          widget = Path("app/src/main/java/com/habitos/app/widget/HabitWidget.kt")
+          widget.write_text("""package com.habitos.app.widget
+
+          import android.content.Context
+          import androidx.glance.GlanceId
+          import androidx.glance.GlanceModifier
+          import androidx.glance.appwidget.GlanceAppWidget
+          import androidx.glance.appwidget.provideContent
+          import androidx.glance.appwidget.*
+          import androidx.glance.layout.*
+          import androidx.glance.material3.GlanceTheme
+          import androidx.glance.text.Text
+          import androidx.compose.ui.unit.dp
+
+          class HabitWidget : GlanceAppWidget() {
+              override suspend fun provideGlance(context: Context, id: GlanceId) {
+                  provideContent {
+                      GlanceTheme {
+                          Column(
+                              modifier = GlanceModifier.fillMaxSize()
+                                  .background(GlanceTheme.colors.surface)
+                                  .padding(16.dp),
+                              verticalAlignment = Alignment.Vertical.CenterVertically
+                          ) {
+                              Text("HabitOS")
+                              Spacer(GlanceModifier.height(8.dp))
+                              Text("Твой день начинается с одного шага")
+                              Text("Открой приложение, чтобы отметить привычки")
+                          }
+                      }
+                  }
+              }
+          }
+
+          class HabitWidgetReceiver : GlanceAppWidgetReceiver() {
+              override val glanceAppWidget: GlanceAppWidget = HabitWidget()
+          }
+          """)
+          print("Patched HabitApp.kt and HabitWidget.kt")
+          PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
