@@ -686,7 +686,7 @@ jobs:
               ) { Column(content = content) }
           }
 
-          '''+"\\n"+s[b:]
+          ''' + chr(10) + s[b:]
           s=s.replace("GlassCard(","OneUiCard(")
           s=s.replace("GlassCard(","OneUiCard(")
           s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .72f)","MaterialTheme.colorScheme.surface")
@@ -726,9 +726,6 @@ jobs:
                       "Регулярное выполнение «" + name + "» может постепенно сделать действие более привычным и снизить необходимость каждый раз планировать его с нуля. Эффект зависит от содержания привычки и индивидуальных обстоятельств; это общий ориентир, а не медицинский прогноз."
                   )''')
           p.write_text(s)
-          print("--- GENERATED HABIT APP LINES 145-175 ---")
-          for number,line in enumerate(s.splitlines(),1):
-              if 145 <= number <= 175: print(f"{number}: {line}")
 
           res=Path("app/src/main/res")
           for d in ("drawable","mipmap-anydpi-v26","values"): (res/d).mkdir(parents=True,exist_ok=True)
