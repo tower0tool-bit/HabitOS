@@ -671,8 +671,9 @@ jobs:
           sub(r'^(\s*)MaterialTheme \{\n\1    Scaffold\(',
               r'\1MaterialTheme(\n\1    colorScheme = darkColorScheme(\n\1        primary = Color.White, onPrimary = Color(0xFF101114),\n\1        background = Color(0xFF090A0C), onBackground = Color.White,\n\1        surface = Color(0xFF17181B), onSurface = Color.White,\n\1        surfaceVariant = Color(0xFF24262A), onSurfaceVariant = Color.White,\n\1        primaryContainer = Color(0xFF292B30), onPrimaryContainer = Color.White,\n\1        secondary = Color.White, onSecondary = Color(0xFF101114),\n\1        tertiary = Color.White, onTertiary = Color(0xFF101114),\n\1        outline = Color(0xFF55585F), outlineVariant = Color(0xFF36383E)\n\1    )\n\1) {\n\1    Scaffold(',
               "dark palette")
-          sub(r'@Composable\nprivate fun GlassCard\(.*?\n\}\n(?=@Composable\nprivate fun TodayPage)',
-              '''@Composable
+          a=s.index("@Composable\\nprivate fun GlassCard")
+          b=s.index("@Composable\\nprivate fun TodayPage",a)
+          s=s[:a]+'''@Composable
           private fun OneUiCard(modifier: Modifier = Modifier, radius: Int = 26, content: @Composable ColumnScope.() -> Unit) {
               val shape = RoundedCornerShape(radius.dp)
               Card(
@@ -683,8 +684,8 @@ jobs:
               ) { Column(content = content) }
           }
 
-          ''',
-              "solid One UI card")
+          '''+"\\n"+s[b:]
+          s=s.replace("GlassCard(","OneUiCard(")
           s=s.replace("GlassCard(","OneUiCard(")
           s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .72f)","MaterialTheme.colorScheme.surface")
           s=s.replace("MaterialTheme.colorScheme.surface.copy(alpha = .94f)","MaterialTheme.colorScheme.surface")
