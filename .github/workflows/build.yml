@@ -18,6 +18,20 @@ jobs:
         run: |
           base64 -d habitos-source.tar.gz.b64 > /tmp/habitos-source.tar.gz
           tar -xzf /tmp/habitos-source.tar.gz --strip-components=1
+      - name: Diagnose Kotlin sources
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for name in ["app/src/main/java/com/habitos/app/data/HabitCatalog.kt", "app/src/main/java/com/habitos/app/data/HabitDao.kt", "app/src/main/java/com/habitos/app/ui/HabitApp.kt"]:
+              p = Path(name)
+              print("\\n===== " + name + " =====")
+              if p.exists():
+                  data = p.read_text(errors="replace")
+                  print("bytes:", len(data.encode()), "lines:", len(data.splitlines()))
+                  print("repr:", repr(data[:1200]))
+              else:
+                  print("MISSING")
+          PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
