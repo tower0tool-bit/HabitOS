@@ -229,6 +229,20 @@ jobs:
           }
           KOTLIN
           echo "Redesigned HabitOS UI written"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('app/src/main/java/com/habitos/app/MainActivity.kt')
+          s=p.read_text()
+          marker='super.onCreate(savedInstanceState)'
+          code='''super.onCreate(savedInstanceState)
+                  if (android.os.Build.VERSION.SDK_INT >= 23) {
+                      val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate }
+                      if (bestMode != null) window.attributes = window.attributes.apply { preferredDisplayModeId = bestMode.modeId }
+                  }'''
+          if marker not in s: raise SystemExit('MainActivity onCreate marker missing')
+          p.write_text(s.replace(marker, code, 1))
+          print('Requested the highest supported display refresh mode')
+          PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
