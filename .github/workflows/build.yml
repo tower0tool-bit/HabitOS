@@ -30,7 +30,7 @@ jobs:
           for name in files:
               p = Path(name)
               s = p.read_text()
-              s = s.replace(r"\\n", "\n")
+              s = s.replace(r"\n", "\n")
               p.write_text(s)
               print(name, "->", len(s.splitlines()), "lines")
           PY
