@@ -61,23 +61,20 @@ jobs:
           import androidx.glance.layout.fillMaxSize
           import androidx.glance.layout.height
           import androidx.glance.layout.padding
-          import androidx.glance.material3.GlanceTheme
           import androidx.glance.text.Text
-          import androidx.compose.ui.unit.dp
+          import androidx.glance.unit.dp
 
           class HabitWidget : GlanceAppWidget() {
               override suspend fun provideGlance(context: Context, id: GlanceId) {
                   provideContent {
-                      GlanceTheme {
-                          Column(
-                              modifier = GlanceModifier.fillMaxSize().padding(16.dp),
-                              verticalAlignment = Alignment.Vertical.CenterVertically
-                          ) {
-                              Text("HabitOS")
-                              Spacer(GlanceModifier.height(8.dp))
-                              Text("Твой день начинается с одного шага")
-                              Text("Открой приложение, чтобы отметить привычки")
-                          }
+                      Column(
+                          modifier = GlanceModifier.fillMaxSize().padding(16.dp),
+                          verticalAlignment = Alignment.Vertical.CenterVertically
+                      ) {
+                          Text("HabitOS")
+                          Spacer(GlanceModifier.height(8.dp))
+                          Text("Твой день начинается с одного шага")
+                          Text("Открой приложение, чтобы отметить привычки")
                       }
                   }
               }
